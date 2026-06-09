@@ -4,7 +4,8 @@
 # File System Configuration
 # ------------------------
 model_path: "models/yolo112025-04-23default_e200_p20_b-1_augment/weights/best.pt"
-images_folder: "/home/vcv/vespcv/data/images"
+images_folder: "data/images"
+#"/home/vcv/vespcv/data/images"
 log_file_path: 'data/logs/detector.log'
 
 # Detection Configuration

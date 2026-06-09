@@ -1,4 +1,6 @@
-import os
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+import mock_gpio  # neutralise RPi.GPIO et gpiozero
 
 from src.core.config_loader import load_config
 from src.core.detector import DetectionController

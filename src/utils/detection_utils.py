@@ -138,205 +138,30 @@ def reset_camera():
         return False
 
 def capture_image(max_retries=3):
-    """Capture an image using libcamera-still and save it to the configured path.
-    Uses retry/reset logic only for Arducam.
-    Args:
-        max_retries (int): Maximum number of retry attempts if capture fails (Arducam only)
-    Returns:
-        str: Path to the captured image
-    Raises:
-        FileNotFoundError: If the images folder doesn't exist
-        subprocess.SubprocessError: If the camera capture fails after all retries
-    """
-    # Global counter for failed camera resets
-    global camera_reset_failures
-    if 'camera_reset_failures' not in globals():
-        camera_reset_failures = 0
-    try:
-        # Load configuration
-        config = load_config()
-        images_folder = config.get('images_folder')
-        camera_type = config.get('camera_type', 'pi')
-        autofocus_enabled = config['camera'].get('autofocus_enabled', True)
-        autofocus_mode = config['camera'].get('autofocus_mode', False)
-        lens_position = config['camera'].get('lens_position', 10)
-        gain = config['camera'].get('gain', 1.0)
-        timeout = config['camera'].get('timeout', 10000)
-        exposure = config['camera'].get('exposure', 'auto')
-        ev = config['camera'].get('ev', 0.0)
-        
-        # Ensure images folder exists
-        os.makedirs(images_folder, exist_ok=True)
-        
-        # Set up image path
-        image_path = os.path.join(images_folder, 'image_for_detection.jpg')
-        logger.debug(f"Capturing image to: {image_path}")
-        
-        # Use a more stable resolution (1920x1440)
-        width = "1920"
-        height = "1440"
-        
-        if camera_type == 'arducam':
-            retry_count = 0
-            while retry_count < max_retries:
-                try:
-                    # Prepare command with exposure settings for Arducam
-                    command = [
-                        "libcamera-still",
-                        "--nopreview",
-                        "-o", image_path,
-                        "--width", width,
-                        "--height", height,
-                        "--timeout", str(timeout),
-                        "--immediate"
-                    ]
-                    
-                    # Add essential parameters including exposure for brightness
-                    command.extend([
-                        "--gain", str(gain),
-                        "--lens", str(lens_position),
-                        "--exposure", exposure,
-                        "--ev", str(ev)
-                    ])
-                    
-                    logger.debug(f"Running camera command: {' '.join(command)}")
-                    subprocess.run(command, check=True, timeout=timeout/1000 + 5)  # Add 5 seconds buffer
-                    
-                    # Verify the image was created and is valid
-                    if os.path.exists(image_path) and os.path.getsize(image_path) > 1000:  # At least 1KB
-                        logger.debug(f"Image captured successfully: {image_path}")
-                        # Reset the camera reset failure counter on successful capture
-                        camera_reset_failures = 0
-                        return image_path
-                    else:
-                        raise subprocess.SubprocessError("Image file not created or too small")
-                        
-                except (subprocess.SubprocessError, subprocess.TimeoutExpired) as e:
-                    retry_count += 1
-                    logger.warning(f"Capture attempt {retry_count} failed: {e}")
-                    
-                    if retry_count < max_retries:
-                        # Try with lower resolution first before resetting
-                        if retry_count == 1:
-                            logger.info("Attempting capture with lower resolution...")
-                            try:
-                                # Try with 1280x960 resolution with exposure settings
-                                command_lower = [
-                                    "libcamera-still",
-                                    "--nopreview",
-                                    "-o", image_path,
-                                    "--width", "1280",
-                                    "--height", "960",
-                                    "--timeout", str(timeout),
-                                    "--immediate",
-                                    "--gain", str(gain),
-                                    "--lens", str(lens_position),
-                                    "--exposure", exposure,
-                                    "--ev", str(ev)
-                                ]
-                                
-                                logger.debug(f"Running lower resolution command: {' '.join(command_lower)}")
-                                subprocess.run(command_lower, check=True, timeout=timeout/1000 + 5)
-                                
-                                # Verify the image was created and is valid
-                                if os.path.exists(image_path) and os.path.getsize(image_path) > 1000:
-                                    logger.debug(f"Lower resolution image captured successfully: {image_path}")
-                                    # Reset the camera reset failure counter on successful capture
-                                    camera_reset_failures = 0
-                                    return image_path
-                                else:
-                                    raise subprocess.SubprocessError("Lower resolution image file not created or too small")
-                                    
-                            except (subprocess.SubprocessError, subprocess.TimeoutExpired) as e2:
-                                logger.warning(f"Lower resolution capture also failed: {e2}")
-                        
-                        # If lower resolution failed or this is not the first retry, reset camera
-                        logger.info("Attempting to reset camera...")
-                        if reset_camera():
-                            time.sleep(5)  # Increased wait time after reset
-                            continue
-                        else:
-                            logger.error("Failed to reset camera")
-                            camera_reset_failures += 1
-                            
-                            # If we've failed to reset camera 3 times, trigger a reboot
-                            if camera_reset_failures >= 3:
-                                logger.critical(f"Camera reset failed {camera_reset_failures} times. Triggering system reboot...")
-                                try:
-                                    # Schedule reboot in 10 seconds to allow logging to complete
-                                    subprocess.run(['sudo', 'shutdown', '-r', '+1'], check=False)
-                                    logger.critical("System reboot scheduled in 1 minute")
-                                    # Exit the process to allow reboot to proceed
-                                    import sys
-                                    sys.exit(1)
-                                except Exception as e:
-                                    logger.critical(f"Failed to schedule reboot: {e}")
-                                    # Force exit anyway
-                                    import sys
-                                    sys.exit(1)
-                            break
-                    else:
-                        # Final attempt: try with even lower resolution and different settings
-                        logger.warning("Final attempt with minimal settings...")
-                        try:
-                            command_minimal = [
-                                "libcamera-still",
-                                "--nopreview",
-                                "-o", image_path,
-                                "--width", "640",
-                                "--height", "480",
-                                "--timeout", "8000",
-                                "--immediate",
-                                "--gain", "4.0",
-                                "--exposure", "normal",
-                                "--ev", "4.0"
-                            ]
-                            
-                            logger.debug(f"Running minimal command: {' '.join(command_minimal)}")
-                            subprocess.run(command_minimal, check=True, timeout=12)
-                            
-                            # Verify the image was created and is valid
-                            if os.path.exists(image_path) and os.path.getsize(image_path) > 1000:
-                                logger.debug(f"Minimal settings image captured successfully: {image_path}")
-                                # Reset the camera reset failure counter on successful capture
-                                camera_reset_failures = 0
-                                return image_path
-                            else:
-                                raise subprocess.SubprocessError("Minimal settings image file not created or too small")
-                                
-                        except (subprocess.SubprocessError, subprocess.TimeoutExpired) as e3:
-                            logger.error(f"All capture attempts failed. Final error: {e3}")
-                            raise
-        else:  # camera_type == 'pi' or unknown
-            # Standard single-attempt logic for Pi Camera Module 3
-            command = [
-                "libcamera-still",
-                "--nopreview",
-                "-o", image_path,
-                "--width", width,
-                "--height", height,
-                "--gain", str(gain),
-                "--timeout", str(timeout),
-                "--autofocus-mode", "continuous",
-                "--framerate", "30"
-            ]
-            
-            logger.debug(f"Running Pi camera command: {' '.join(command)}")
-            subprocess.run(command, check=True, timeout=timeout/1000 + 5)
-            
-            # Verify the image was created and is valid
-            if os.path.exists(image_path) and os.path.getsize(image_path) > 1000:
-                logger.debug(f"Image captured successfully: {image_path}")
-                return image_path
-            else:
-                raise subprocess.SubprocessError("Image file not created or too small")
-        
-    except FileNotFoundError as e:
-        logger.error(f"Images folder not found: {e}")
-        raise
-    except Exception as e:
-        logger.error(f"Unexpected error during image capture: {e}")
-        raise
+    """Capture une image depuis la webcam (mode Windows/test PC)."""
+    config = load_config()
+    images_folder = config.get('images_folder')
+    os.makedirs(images_folder, exist_ok=True)
+    image_path = os.path.join(images_folder, 'image_for_detection.jpg')
+
+    cap = cv2.VideoCapture(0)  # 0 = webcam intégrée
+    if not cap.isOpened():
+        logger.error("Impossible d'ouvrir la webcam")
+        return None
+
+    # Laisser la webcam s'initialiser
+    time.sleep(0.5)
+
+    ret, frame = cap.read()
+    cap.release()
+
+    if not ret or frame is None:
+        logger.error("Echec de capture webcam")
+        return None
+
+    cv2.imwrite(image_path, frame)
+    logger.debug(f"Image capturée (webcam PC) : {image_path}")
+    return image_path
 
 def save_annotated_image(image, results, config):
     """Save the annotated image.
